@@ -84,6 +84,11 @@ function draftFile() { return path.join(app.getPath('userData'), 'drafts.json');
 function compilerFile() { return path.join(app.getPath('userData'), 'compilers.json'); }
 function problemBankFile() { return path.join(app.getPath('userData'), 'public-problems.json'); }
 
+function secureStorageAvailable() {
+  return safeStorage.isEncryptionAvailable() &&
+    (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+}
+
 async function compilerPaths() {
   const saved = await readJson(compilerFile(), {});
   return { cpp: typeof saved.cpp === 'string' ? saved.cpp : '', python: typeof saved.python === 'string' ? saved.python : '' };
@@ -107,7 +112,11 @@ async function writeJson(file, value) {
 
 async function loadAccount() {
   const saved = await readJson(accountFile(), null);
-  if (!saved || !saved.secret || !safeStorage.isEncryptionAvailable()) return;
+  if (!secureStorageAvailable()) {
+    await fs.rm(accountFile(), { force: true });
+    return;
+  }
+  if (!saved || !saved.secret) return;
   try {
     token = safeStorage.decryptString(Buffer.from(saved.secret, 'base64'));
     account = saved.user || null;
@@ -117,8 +126,10 @@ async function loadAccount() {
 async function saveAccount(user, value) {
   token = value;
   account = user;
-  if (safeStorage.isEncryptionAvailable()) {
+  if (secureStorageAvailable()) {
     await writeJson(accountFile(), { user, secret: safeStorage.encryptString(value).toString('base64') });
+  } else {
+    await fs.rm(accountFile(), { force: true });
   }
 }
 
@@ -146,6 +157,7 @@ async function request({ kind, key, query, body, method: requestedMethod, anonym
   try {
     const response = await fetch(url, {
       method,
+      cache: method === 'GET' && (kind === 'problem' || kind === 'problemStatement') ? 'no-store' : 'default',
       headers: { Accept: 'application/json', 'X-CodeProOJ-Surface': 'client', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token && !anonymous && !['login', 'verify2fa'].includes(kind) ? { Authorization: `Token ${token}` } : {}), ...(kind === 'verify2fa' && challenge?.cookie ? { Cookie: challenge.cookie } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal
